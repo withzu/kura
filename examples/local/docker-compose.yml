@@ -1,0 +1,29 @@
+services:
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: kura
+      RUSTFS_SECRET_KEY: ${S3_PASSWORD:-change-me-please}
+    ports:
+      - "9001:9001"
+    volumes:
+      - s3-data:/data
+
+  kura:
+    build: ../..
+    depends_on:
+      - s3
+    restart: unless-stopped
+    environment:
+      KURA_SCHEDULE: "@every 1h"
+      KURA_REPOS: robfig/cron
+      KURA_GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      KURA_S3_ENDPOINT: http://s3:9000
+      KURA_S3_BUCKET: git-backups
+      KURA_S3_CREATE_BUCKET: "true"
+      KURA_S3_PATH_STYLE: "true"
+      KURA_S3_ACCESS_KEY: kura
+      KURA_S3_SECRET_KEY: ${S3_PASSWORD:-change-me-please}
+
+volumes:
+  s3-data:

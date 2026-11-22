@@ -1,0 +1,6 @@
+.env
+/kura
+/dist
+.idea
+secrets/
+*.pem

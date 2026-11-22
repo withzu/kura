@@ -1,0 +1,44 @@
+services:
+  kura:
+    image: ghcr.io/withzu/kura:latest
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      KURA_SCHEDULE: "0 3 * * *"
+      KURA_RETENTION: 14
+
+      KURA_GITHUB_APP_ID: ${GITHUB_APP_ID}
+      KURA_GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+      KURA_EXCLUDE: "*/*-archive"
+
+      KURA_S3_ENDPOINT: https://fsn1.your-objectstorage.com
+      KURA_S3_REGION: fsn1
+      KURA_S3_BUCKET: git-backups
+      KURA_S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      KURA_S3_SECRET_KEY_FILE: /run/secrets/s3_secret_key
+
+      KURA_HEALTHCHECK_URL: ${HEALTHCHECK_URL:-}
+      KURA_CACHE_DIR: /cache
+    secrets:
+      - github_app_key
+      - s3_secret_key
+    volumes:
+      - kura-cache:/cache
+    mem_limit: 256m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+secrets:
+  github_app_key:
+    file: ./secrets/github-app.pem
+  s3_secret_key:
+    file: ./secrets/s3-secret-key
+
+volumes:
+  kura-cache:
