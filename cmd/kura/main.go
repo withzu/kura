@@ -45,7 +45,7 @@ func run() int {
 	log.Info("kura started", "version", kura.Version, "schedule", cfg.Schedule, "auth", authMode(cfg),
 		"bucket", cfg.S3.Bucket, "concurrency", cfg.Concurrency, "retention", cfg.Retention)
 
-	if strings.EqualFold(cfg.Schedule, "once") {
+	if cfg.Schedule == "" || strings.EqualFold(cfg.Schedule, "once") {
 		if err := k.Run(ctx); err != nil {
 			return 1
 		}
