@@ -12,6 +12,8 @@ import (
 	"sync"
 )
 
+var Version = "dev"
+
 type Kura struct {
 	cfg        *Config
 	store      *Store
@@ -63,8 +65,7 @@ func (k *Kura) Wait() {
 	k.mu.Unlock()
 }
 
-// setupSSH writes the key to a private temp dir because ssh only reads keys from files.
-// GitHub host keys are fetched from the API over TLS so they do not have to be trusted on first use.
+// GitHub host keys come from the API over TLS, so they need no trust on first use.
 func (k *Kura) setupSSH(ctx context.Context) error {
 	dir, err := os.MkdirTemp("", "kura-ssh-")
 	if err != nil {
@@ -72,7 +73,8 @@ func (k *Kura) setupSSH(ctx context.Context) error {
 	}
 	k.tmp = dir
 	key := filepath.Join(dir, "id")
-	if err := os.WriteFile(key, []byte(strings.TrimSpace(strings.ReplaceAll(k.cfg.SSHKey, `\n`, "\n"))+"\n"), 0o600); err != nil {
+	keyData := strings.TrimSpace(strings.ReplaceAll(k.cfg.SSHKey, `\n`, "\n")) + "\n"
+	if err := os.WriteFile(key, []byte(keyData), 0o600); err != nil {
 		return err
 	}
 

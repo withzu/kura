@@ -42,15 +42,10 @@ func run() int {
 	}
 	defer k.Close()
 
-	once := cfg.Schedule == "" || strings.EqualFold(cfg.Schedule, "once")
-	schedule := cfg.Schedule
-	if once {
-		schedule = "once"
-	}
-	log.Info("kura started", "version", kura.Version, "schedule", schedule, "auth", authMode(cfg),
+	log.Info("kura started", "version", kura.Version, "schedule", cfg.Schedule, "auth", authMode(cfg),
 		"bucket", cfg.S3.Bucket, "concurrency", cfg.Concurrency, "retention", cfg.Retention)
 
-	if once {
+	if cfg.Schedule == "" || strings.EqualFold(cfg.Schedule, "once") {
 		if err := k.Run(ctx); err != nil {
 			return 1
 		}

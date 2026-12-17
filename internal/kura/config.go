@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-// History modes: HistoryFull keeps every commit of every branch and tag,
-// HistoryLatest keeps only the tip of each branch and tag as a commit without parents.
 const (
 	HistoryFull   = "full"
 	HistoryLatest = "latest"

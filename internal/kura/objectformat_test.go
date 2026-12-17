@@ -1,9 +1,6 @@
 package kura
 
 import (
-	"io"
-	"log/slog"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,24 +21,10 @@ func TestObjectFormat(t *testing.T) {
 	}
 }
 
-// TestSHA256Repository runs the steps of a backup against a sha256 repository: the
-// format is read from ls-remote, the bare clone is created in it, and the bundle
-// restores. The flattened copy for KURA_HISTORY=latest keeps the format as well.
 func TestSHA256Repository(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	k := &Kura{cfg: &Config{}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	k, run := gitTest(t)
 	ctx := t.Context()
 	tmp := t.TempDir()
-	run := func(dir string, args ...string) string {
-		t.Helper()
-		out, err := k.git(ctx, Repo{}, dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(string(out))
-	}
 
 	src := filepath.Join(tmp, "src")
 	run("", "init", "--quiet", "--object-format=sha256", "-b", "main", src)

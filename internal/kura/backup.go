@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+const maxAttempts = 3
+
 type status int
 
 const (
@@ -128,12 +130,12 @@ func (k *Kura) run(ctx context.Context) error {
 
 func (k *Kura) backupWithRetry(ctx context.Context, r Repo) result {
 	var res result
-	for attempt := 1; attempt <= 3; attempt++ {
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		res = k.backup(ctx, r)
 		if res.status != statusFailed || ctx.Err() != nil {
 			return res
 		}
-		if attempt < 3 {
+		if attempt < maxAttempts {
 			k.log.Warn("backup attempt failed, retrying", "repo", r.Name, "attempt", attempt, "err", res.err)
 			select {
 			case <-time.After(time.Duration(attempt*attempt) * 5 * time.Second):
@@ -160,7 +162,7 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 	}
 	latest := k.cfg.History == HistoryLatest
 	if latest {
-		// A different fingerprint per mode makes switching modes write a new snapshot.
+		// Switching modes has to write a new snapshot.
 		fingerprint = hash(fingerprint + "\nhistory=" + HistoryLatest)
 	}
 
@@ -175,20 +177,21 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 		}
 	}
 
-	dir := filepath.Join(k.cfg.WorkDir, "kura-"+hash(r.Name)[:16]+".git")
+	scratch := filepath.Join(k.cfg.WorkDir, "kura-"+hash(r.Name)[:16])
+	var dir string
 	switch {
 	case latest:
-		// Shallow clones are not cached: a fresh one per run never carries old history along.
-		dir = filepath.Join(k.cfg.WorkDir, "kura-"+hash(r.Name)[:16]+".shallow.git")
+		// Never cached, so old history cannot leak into a shallow clone.
+		dir = scratch + ".shallow.git"
 		os.RemoveAll(dir)
 		defer os.RemoveAll(dir)
 	case k.cfg.CacheDir != "":
 		dir = filepath.Join(k.cfg.CacheDir, filepath.FromSlash(r.Name)+".git")
 	default:
+		dir = scratch + ".git"
 		defer os.RemoveAll(dir)
 	}
-	// git fetch keeps the object format of the local repository, so it has to match the
-	// remote's. A cached clone in the wrong format is thrown away and created again.
+	// fetch keeps the local object format, so a clone in the wrong one is recreated.
 	format := objectFormat(out)
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil || k.repoFormat(ctx, dir) != format {
 		os.RemoveAll(dir)
@@ -245,13 +248,13 @@ func (k *Kura) upload(ctx context.Context, r Repo, dir, key, fingerprint string)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	pr, pw := io.Pipe()
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", "bundle", "create", "--quiet", "-", "--all")
 	env, err := k.gitEnv(ctx, r)
 	if err != nil {
 		return 0, err
 	}
+	pr, pw := io.Pipe()
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "git", "bundle", "create", "--quiet", "-", "--all")
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout = pw
@@ -283,11 +286,8 @@ func (k *Kura) upload(ctx context.Context, r Repo, dir, key, fingerprint string)
 	return size, nil
 }
 
-// flatten copies every branch and tag of the shallow repository src into a new bare
-// repository dst, with each tip rewritten as a commit without parents. A bundle of a
-// shallow repository cannot be cloned because the parents of its tips are missing;
-// the rewritten tips keep tree, message, author and dates. Signatures are dropped
-// since they no longer match.
+// flatten rewrites every tip of the shallow repository src as a parentless commit in dst.
+// A bundle of a shallow repository cannot be cloned because the parents are missing.
 func (k *Kura) flatten(ctx context.Context, src, dst, head string) error {
 	if _, err := k.git(ctx, Repo{}, "", "init", "--bare", "--quiet", "--object-format="+k.repoFormat(ctx, src), dst); err != nil {
 		return err
@@ -331,11 +331,11 @@ func (k *Kura) flatten(ctx context.Context, src, dst, head string) error {
 }
 
 func (k *Kura) git(ctx context.Context, r Repo, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
 	env, err := k.gitEnv(ctx, r)
 	if err != nil {
 		return nil, err
 	}
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	var stderr bytes.Buffer
@@ -367,8 +367,6 @@ func parseRefs(out []byte) (fingerprint, head string, empty bool) {
 	return hash(strings.Join(lines, "\n")), head, !hasRefs
 }
 
-// objectFormat tells from the length of the object ids in ls-remote output whether a
-// repository uses sha1 or sha256. Repositories without refs are reported as sha1.
 func objectFormat(out []byte) string {
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if id, _, ok := strings.Cut(line, "\t"); ok && !strings.HasPrefix(line, "ref: ") {
@@ -381,8 +379,6 @@ func objectFormat(out []byte) string {
 	return "sha1"
 }
 
-// repoFormat returns the object format of the local repository in dir, or an empty
-// string if it cannot be read.
 func (k *Kura) repoFormat(ctx context.Context, dir string) string {
 	out, err := k.git(ctx, Repo{}, "", "--git-dir="+dir, "rev-parse", "--show-object-format")
 	if err != nil {
@@ -397,19 +393,25 @@ func (k *Kura) ping(ctx context.Context, url, body string) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
-	if err == nil {
-		var res *http.Response
-		if res, err = http.DefaultClient.Do(req); err == nil {
-			res.Body.Close()
-			if res.StatusCode >= 300 {
-				err = errors.New(res.Status)
-			}
-		}
-	}
-	if err != nil {
+	if err := post(ctx, url, body); err != nil {
 		k.log.Warn("healthcheck ping failed", "err", err)
 	}
+}
+
+func post(ctx context.Context, url, body string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode >= 300 {
+		return errors.New(res.Status)
+	}
+	return nil
 }
 
 func hash(s string) string {

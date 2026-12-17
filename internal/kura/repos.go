@@ -120,9 +120,10 @@ func (k *Kura) discover(ctx context.Context) ([]Repo, error) {
 
 	for _, s := range c.Repos {
 		if !strings.Contains(s, ":") && strings.Count(s, "/") == 1 {
-			s = "https://" + k.githubHost + "/" + s
 			if c.GitProtocol == "ssh" {
-				s = "git@" + k.githubHost + ":" + strings.TrimPrefix(s, "https://"+k.githubHost+"/") + ".git"
+				s = "git@" + k.githubHost + ":" + s + ".git"
+			} else {
+				s = "https://" + k.githubHost + "/" + s
 			}
 		}
 		r, err := parseRepo(s)

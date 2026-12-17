@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +72,7 @@ func TestGitHubAppDiscovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := &Kura{cfg: cfg, gh: app.gh, app: app, githubHost: "github.com", log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	k := &Kura{cfg: cfg, gh: app.gh, app: app, githubHost: "github.com", log: slog.New(slog.DiscardHandler)}
 
 	repos, err := k.discover(t.Context())
 	if err != nil {
