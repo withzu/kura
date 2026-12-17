@@ -187,12 +187,15 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 	default:
 		defer os.RemoveAll(dir)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+	// git fetch keeps the object format of the local repository, so it has to match the
+	// remote's. A cached clone in the wrong format is thrown away and created again.
+	format := objectFormat(out)
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil || k.repoFormat(ctx, dir) != format {
 		os.RemoveAll(dir)
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return fail(err)
 		}
-		if _, err := k.git(ctx, r, "", "init", "--bare", "--quiet", dir); err != nil {
+		if _, err := k.git(ctx, r, "", "init", "--bare", "--quiet", "--object-format="+format, dir); err != nil {
 			return fail(err)
 		}
 	}
@@ -286,7 +289,7 @@ func (k *Kura) upload(ctx context.Context, r Repo, dir, key, fingerprint string)
 // the rewritten tips keep tree, message, author and dates. Signatures are dropped
 // since they no longer match.
 func (k *Kura) flatten(ctx context.Context, src, dst, head string) error {
-	if _, err := k.git(ctx, Repo{}, "", "init", "--bare", "--quiet", dst); err != nil {
+	if _, err := k.git(ctx, Repo{}, "", "init", "--bare", "--quiet", "--object-format="+k.repoFormat(ctx, src), dst); err != nil {
 		return err
 	}
 	env, err := k.gitEnv(ctx, Repo{})
@@ -362,6 +365,30 @@ func parseRefs(out []byte) (fingerprint, head string, empty bool) {
 	slices.Sort(lines)
 	hasRefs := slices.ContainsFunc(lines, func(l string) bool { return !strings.HasPrefix(l, "HEAD -> ") })
 	return hash(strings.Join(lines, "\n")), head, !hasRefs
+}
+
+// objectFormat tells from the length of the object ids in ls-remote output whether a
+// repository uses sha1 or sha256. Repositories without refs are reported as sha1.
+func objectFormat(out []byte) string {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if id, _, ok := strings.Cut(line, "\t"); ok && !strings.HasPrefix(line, "ref: ") {
+			if len(id) == 64 {
+				return "sha256"
+			}
+			return "sha1"
+		}
+	}
+	return "sha1"
+}
+
+// repoFormat returns the object format of the local repository in dir, or an empty
+// string if it cannot be read.
+func (k *Kura) repoFormat(ctx context.Context, dir string) string {
+	out, err := k.git(ctx, Repo{}, "", "--git-dir="+dir, "rev-parse", "--show-object-format")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func (k *Kura) ping(ctx context.Context, url, body string) {
