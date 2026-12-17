@@ -1,7 +1,6 @@
 package kura
 
 import (
-	"io"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
@@ -9,21 +8,28 @@ import (
 	"testing"
 )
 
-func TestFlattenLatestHistory(t *testing.T) {
+// gitTest skips without git and returns a Kura plus a git runner with a fixed identity.
+func gitTest(t *testing.T) (*Kura, func(dir string, args ...string) string) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	k := &Kura{cfg: &Config{}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	ctx := t.Context()
-	tmp := t.TempDir()
-	run := func(dir string, args ...string) string {
+	k := &Kura{cfg: &Config{}, log: slog.New(slog.DiscardHandler)}
+	identity := []string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}
+	return k, func(dir string, args ...string) string {
 		t.Helper()
-		out, err := k.git(ctx, Repo{}, dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...)
+		out, err := k.git(t.Context(), Repo{}, dir, append(identity, args...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(string(out))
 	}
+}
+
+func TestFlattenLatestHistory(t *testing.T) {
+	k, run := gitTest(t)
+	ctx := t.Context()
+	tmp := t.TempDir()
 
 	src := filepath.Join(tmp, "src")
 	run("", "init", "--quiet", "-b", "main", src)

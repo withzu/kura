@@ -21,8 +21,6 @@ import (
 	"time"
 )
 
-var Version = "dev"
-
 type ghRepo struct {
 	FullName string `json:"full_name"`
 	CloneURL string `json:"clone_url"`
