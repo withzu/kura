@@ -46,12 +46,24 @@ No personal account involved, read only, scoped to exactly the repositories you 
 1. Create a GitHub App in your organization settings under *Developer settings*. Disable the webhook.
 2. Grant the repository permissions **Contents: Read** and **Metadata: Read**. Nothing else.
 3. Generate a private key and install the app on every account or organization you want to back up.
-4. Configure kura:
+4. Save the private key next to your `docker-compose.yml`, make it readable for the container user (see [Reading values from files](#reading-values-from-files)) and configure kura:
+
+```bash
+chown 10001 secrets/github-app.pem && chmod 400 secrets/github-app.pem
+```
 
 ```yaml
-environment:
-  KURA_GITHUB_APP_ID: "123456"
-  KURA_GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+services:
+  kura:
+    environment:
+      KURA_GITHUB_APP_ID: "123456"
+      KURA_GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+    secrets:
+      - github_app_key
+
+secrets:
+  github_app_key:
+    file: ./secrets/github-app.pem
 ```
 
 kura backs up all repositories of all installations. Use `KURA_GITHUB_ORGS` or `KURA_GITHUB_USERS` to limit it to certain accounts, or `KURA_GITHUB_APP_INSTALLATION_ID` to a single installation.
@@ -100,6 +112,27 @@ By default every snapshot contains the full history of every branch and tag. Wit
 ## Configuration
 
 Every variable can also be read from a file by appending `_FILE`, which works nicely with Docker secrets. kura never writes tokens to disk or passes them as command line arguments. SSH keys are only written to a private temporary directory because `ssh` requires a key file.
+
+### Reading values from files
+
+The path in a `_FILE` variable is read **inside the container**, so a file on the host has to be mounted first, either as a Docker secret like in [docker-compose.yml](docker-compose.yml) or as a volume:
+
+```yaml
+volumes:
+  - /root/kura/github-app.pem:/run/secrets/github_app_key:ro
+```
+
+kura runs as the unprivileged user `kura` with UID `10001`. Docker Compose mounts secrets and volumes with the permissions of the host file, so a key that only root may read (`600 root:root`) cannot be read by kura. Give UID `10001` read access on the host:
+
+```bash
+chown 10001 /root/kura/github-app.pem && chmod 400 /root/kura/github-app.pem
+```
+
+If the file is missing or not readable, the variable counts as unset. For a GitHub App this shows up as `KURA_GITHUB_APP_ID and KURA_GITHUB_APP_PRIVATE_KEY must be set together`. To check what the container sees:
+
+```bash
+docker compose run --rm --entrypoint head kura -n 1 /run/secrets/github_app_key
+```
 
 ### Schedule and behaviour
 
