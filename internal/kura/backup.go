@@ -158,6 +158,11 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 		res.status = statusEmpty
 		return res
 	}
+	latest := k.cfg.History == HistoryLatest
+	if latest {
+		// A different fingerprint per mode makes switching modes write a new snapshot.
+		fingerprint = hash(fingerprint + "\nhistory=" + HistoryLatest)
+	}
 
 	existing, err := k.store.snapshots(ctx, r)
 	if err != nil {
@@ -171,9 +176,15 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 	}
 
 	dir := filepath.Join(k.cfg.WorkDir, "kura-"+hash(r.Name)[:16]+".git")
-	if k.cfg.CacheDir != "" {
+	switch {
+	case latest:
+		// Shallow clones are not cached: a fresh one per run never carries old history along.
+		dir = filepath.Join(k.cfg.WorkDir, "kura-"+hash(r.Name)[:16]+".shallow.git")
+		os.RemoveAll(dir)
+		defer os.RemoveAll(dir)
+	case k.cfg.CacheDir != "":
 		dir = filepath.Join(k.cfg.CacheDir, filepath.FromSlash(r.Name)+".git")
-	} else {
+	default:
 		defer os.RemoveAll(dir)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
@@ -185,8 +196,12 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 			return fail(err)
 		}
 	}
-	if _, err := k.git(ctx, r, dir, "fetch", "--quiet", "--prune", "--no-tags", "--force", r.URL,
-		"+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+	fetch := []string{"fetch", "--quiet", "--prune", "--no-tags", "--force"}
+	if latest {
+		fetch = append(fetch, "--depth", "1")
+	}
+	fetch = append(fetch, r.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+	if _, err := k.git(ctx, r, dir, fetch...); err != nil {
 		return fail(err)
 	}
 	if head != "" {
@@ -195,8 +210,18 @@ func (k *Kura) backup(ctx context.Context, r Repo) result {
 		}
 	}
 
+	bundleDir := dir
+	if latest {
+		bundleDir = strings.TrimSuffix(dir, ".git") + ".flat.git"
+		os.RemoveAll(bundleDir)
+		defer os.RemoveAll(bundleDir)
+		if err := k.flatten(ctx, dir, bundleDir, head); err != nil {
+			return fail(err)
+		}
+	}
+
 	key := k.store.dir(r) + time.Now().UTC().Format("20060102T150405Z") + bundleExt
-	size, err := k.upload(ctx, r, dir, key, fingerprint)
+	size, err := k.upload(ctx, r, bundleDir, key, fingerprint)
 	if err != nil {
 		return fail(err)
 	}
@@ -253,6 +278,53 @@ func (k *Kura) upload(ctx context.Context, r Repo, dir, key, fingerprint string)
 		return 0, fmt.Errorf("upload %s: %w", key, err)
 	}
 	return size, nil
+}
+
+// flatten copies every branch and tag of the shallow repository src into a new bare
+// repository dst, with each tip rewritten as a commit without parents. A bundle of a
+// shallow repository cannot be cloned because the parents of its tips are missing;
+// the rewritten tips keep tree, message, author and dates. Signatures are dropped
+// since they no longer match.
+func (k *Kura) flatten(ctx context.Context, src, dst, head string) error {
+	if _, err := k.git(ctx, Repo{}, "", "init", "--bare", "--quiet", dst); err != nil {
+		return err
+	}
+	env, err := k.gitEnv(ctx, Repo{})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	export := exec.CommandContext(ctx, "git", "fast-export", "--all", "--signed-tags=strip", "--reencode=no")
+	export.Dir, export.Env = src, env
+	var exportErr, importErr bytes.Buffer
+	export.Stderr = &exportErr
+	stream, err := export.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	imp := exec.CommandContext(ctx, "git", "fast-import", "--quiet")
+	imp.Dir, imp.Env = dst, env
+	imp.Stdin = stream
+	imp.Stderr = &importErr
+	if err := export.Start(); err != nil {
+		return err
+	}
+	if err := imp.Run(); err != nil {
+		cancel()
+		_ = export.Wait()
+		return fmt.Errorf("git fast-import: %w: %s", err, strings.TrimSpace(importErr.String()))
+	}
+	if err := export.Wait(); err != nil {
+		return fmt.Errorf("git fast-export: %w: %s", err, strings.TrimSpace(exportErr.String()))
+	}
+	if head != "" {
+		if _, err := k.git(ctx, Repo{}, dst, "symbolic-ref", "HEAD", head); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (k *Kura) git(ctx context.Context, r Repo, dir string, args ...string) ([]byte, error) {

@@ -9,11 +9,19 @@ import (
 	"strings"
 )
 
+// History modes: HistoryFull keeps every commit of every branch and tag,
+// HistoryLatest keeps only the tip of each branch and tag as a commit without parents.
+const (
+	HistoryFull   = "full"
+	HistoryLatest = "latest"
+)
+
 type Config struct {
 	Schedule       string
 	RunOnStart     bool
 	Concurrency    int
 	Retention      int
+	History        string
 	CacheDir       string
 	WorkDir        string
 	HealthcheckURL string
@@ -59,6 +67,7 @@ func LoadConfig() (*Config, error) {
 		RunOnStart:     envBool("KURA_RUN_ON_START", true, &errs),
 		Concurrency:    envInt("KURA_CONCURRENCY", 2, &errs),
 		Retention:      envInt("KURA_RETENTION", 10, &errs),
+		History:        strings.ToLower(env("KURA_HISTORY", HistoryFull)),
 		CacheDir:       env("KURA_CACHE_DIR", ""),
 		WorkDir:        env("KURA_WORK_DIR", os.TempDir()),
 		HealthcheckURL: env("KURA_HEALTHCHECK_URL", ""),
@@ -114,6 +123,9 @@ func LoadConfig() (*Config, error) {
 	}
 	if c.Retention < 0 {
 		errs = append(errs, errors.New("KURA_RETENTION must not be negative"))
+	}
+	if c.History != HistoryFull && c.History != HistoryLatest {
+		errs = append(errs, fmt.Errorf("KURA_HISTORY: expected %s or %s, got %q", HistoryFull, HistoryLatest, c.History))
 	}
 	if (c.GitHubAppID == "") != (c.GitHubAppKey == "") {
 		errs = append(errs, errors.New("KURA_GITHUB_APP_ID and KURA_GITHUB_APP_PRIVATE_KEY must be set together"))

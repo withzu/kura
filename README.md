@@ -95,6 +95,8 @@ Public repositories need no credentials at all. For HTTPS on other hosts, creden
 
 All sources can be combined and are deduplicated. Each bundle contains all branches, all tags and `HEAD`. Pull request refs, issues, wikis and LFS objects are not included.
 
+By default every snapshot contains the full history of every branch and tag. With `KURA_HISTORY=latest` it only contains the current state: each branch and tag is stored as a single commit without parents that keeps the files, message, author and dates of its tip. Signatures are dropped because they no longer match. Snapshots get much smaller and commits removed from a branch stop appearing in new snapshots, but you can no longer go back to an earlier commit, and the restored commits have new hashes, so existing clones do not share history with a restore.
+
 ## Configuration
 
 Every variable can also be read from a file by appending `_FILE`, which works nicely with Docker secrets. kura never writes tokens to disk or passes them as command line arguments. SSH keys are only written to a private temporary directory because `ssh` requires a key file.
@@ -106,8 +108,9 @@ Every variable can also be read from a file by appending `_FILE`, which works ni
 | `KURA_SCHEDULE` | `@daily` | Cron expression (`0 3 * * *`), descriptor (`@hourly`, `@every 6h`) or `once` to run a single backup and exit |
 | `KURA_RUN_ON_START` | `true` | Run a backup immediately when the container starts |
 | `KURA_RETENTION` | `10` | Snapshots kept per repository. `0` keeps everything |
+| `KURA_HISTORY` | `full` | `full` keeps the complete history, `latest` keeps only the current state of each branch and tag. See [What gets backed up](#what-gets-backed-up). |
 | `KURA_CONCURRENCY` | `2` | Repositories processed in parallel |
-| `KURA_CACHE_DIR` | | Keep bare clones here between runs so only new objects are fetched. Mount a volume. |
+| `KURA_CACHE_DIR` | | Keep bare clones here between runs so only new objects are fetched. Mount a volume. Not used with `KURA_HISTORY=latest`. |
 | `KURA_WORK_DIR` | `/tmp` | Scratch space for clones when no cache dir is set |
 | `TZ` | `UTC` | Time zone used for the schedule |
 
@@ -161,7 +164,7 @@ Lists are separated by commas, spaces or newlines, so YAML block scalars work fi
 <bucket>/<prefix>/<host>/<owner>/<repo>/<timestamp>.bundle
 ```
 
-For example `git-backups/github.com/withzu/kura/20261122T030000Z.bundle`. A new snapshot is only written when a branch, tag or the default branch changed. Older snapshots beyond `KURA_RETENTION` are deleted.
+For example `git-backups/github.com/withzu/kura/20261122T030000Z.bundle`. A new snapshot is only written when a branch, tag or the default branch changed, or when `KURA_HISTORY` was switched. Older snapshots beyond `KURA_RETENTION` are deleted.
 
 ## Restore
 
